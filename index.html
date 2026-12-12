@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tree to QR</title>
+<meta name="claude:search" content="A festive 3D web toy built with Three.js: type a message or link and a Christmas tree grows from it on a snowy square base with a red rim, presents, glowing string lights and ornaments. Orbit it from the side like a decorated tree; look straight down and its snow-capped and pine tops line up into a real, scannable QR code. Also called a hidden QR code tree or 3D QR code generator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--ink:#14261d;--dim:#566a60;--red:#c8102e;--green:#145c38;--panel:rgba(255,255,255,.84);--line:rgba(20,38,29,.12)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(ellipse at 50% 35%,#ffffff 0%,#eef3f5 55%,#d9e3e8 100%);color:var(--ink);font:16px/1.5 Fredoka,system-ui,sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+header{position:fixed;top:0;left:0;right:0;padding:18px 20px 0;pointer-events:none;text-align:center}
+h1{margin:0;font-size:clamp(32px,5vw,48px);line-height:1.05;font-weight:600;color:var(--green)}
+h1 span{color:var(--red)}
+header p{margin:6px auto 0;max-width:34em;color:var(--dim);font-size:16px}
+</style>
+<canvas id="c" aria-label="3D Christmas tree whose top view is a QR code"></canvas>
+<header id="hd">
+  <h1>Tree <span>↓</span> QR</h1>
+  <p>A Christmas tree grown from your message. Spin it around, then look straight down: the tree is a QR code.</p>
+</header>
+
+<style>
+#panel{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);width:min(660px,calc(100% - 24px));background:var(--panel);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:20px;padding:14px;box-shadow:0 10px 40px rgba(20,38,29,.12)}
+form{display:flex;gap:10px;flex-wrap:wrap}
+#txt{flex:1 1 220px;height:48px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:#fff;font-size:16px}
+#txt::placeholder{color:#8a9a92}
+.btn{height:48px;padding:0 18px;border:0;border-radius:12px;font-weight:600;cursor:pointer;flex:0 0 auto;color:#fff}
+#grow{background:var(--green)}
+#grow:hover{background:#1b7547}
+#view{background:var(--red)}
+#view:hover{background:#e0213f}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.chips button{min-height:36px;padding:4px 14px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--dim);cursor:pointer;font-size:14px}
+.chips button:hover{color:var(--ink);border-color:var(--red)}
+#status{margin:10px 2px 0;font-size:14px;color:var(--dim);min-height:1.5em}
+#status.err{color:#b3132b}
+</style>
+<section id="panel" aria-label="Controls">
+  <form id="f" autocomplete="off">
+    <label for="txt" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Text or link for the QR code</label>
+    <input id="txt" maxlength="120" value="https://en.wikipedia.org/wiki/Christmas_tree" placeholder="Type a message or paste a link">
+    <button class="btn" id="grow" type="submit">Grow tree</button>
+    <button class="btn" id="view" type="button">Look from above</button>
+  </form>
+  <div class="chips" id="chips"></div>
+  <p id="status" role="status">Loading the tree…</p>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const canvas = $('c'), input = $('txt'), viewBtn = $('view'), status = $('status'), panel = $('panel'), hd = $('hd');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const presets = [
+  ['Merry Christmas!', 'Merry Christmas and a happy new year!'],
+  ['A link', 'https://en.wikipedia.org/wiki/Christmas_tree'],
+  ['Wi-Fi for guests', 'WIFI:T:WPA;S:CozyCabin;P:snowfall2026;;'],
+  ['Gift note', 'IOU: one hot chocolate, extra marshmallows.']
+];
+$('chips').innerHTML = presets.map((p, i) => `<button type="button" data-i="${i}">${p[0]}</button>`).join('');
+
+if (!window.THREE || !window.qrcode) {
+  status.textContent = 'The 3D library did not load. Check your connection and reload the page.';
+  status.className = 'err';
+} else init();
+
+function init() {
+  const MAX = 120000, OMAX = 8000, LMAX = 10000, S = 6;
+  let seed = 11;
+  const rnd = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const toBytes = qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs['UTF-8'];
+  if (toBytes) qrcode.stringToBytes = toBytes;
+
+  // ---------- renderer / scene ----------
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 500);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa9a4, 0.78));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.72);
+  sun.position.set(6, 14, 8); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.02;
+  Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 45 });
+  scene.add(sun, sun.target);
+  const warm = new THREE.PointLight(0xffc27a, 0.35, 40); warm.position.set(-7, 5, 7); scene.add(warm);
+
+  const glowTex = (() => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(cv);
+  })();
+
+  const C = new THREE.Color();
+  function inst(geo, mat, max) {
+    const m = new THREE.InstancedMesh(geo, mat, max);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.setColorAt(0, C.set(0xffffff)); // allocates the colour buffer for all instances; must run before count changes
+    m.count = 0; m.frustumCulled = false; scene.add(m); return m;
+  }
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const boxes = inst(boxGeo, new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0 }), MAX);
+  const balls = inst(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshStandardMaterial({ roughness: 0.2, metalness: 0.45 }), OMAX);
+  const bulbs = inst(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial(), LMAX);
+  boxes.castShadow = balls.castShadow = true;
+
+  // snowy base with a red rim, plus a soft shadow layer
+  const slab = new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({ color: 0xf8fafb, roughness: 0.95 }));
+  const rim = new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: 0.55 }));
+  const plinth = new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({ color: 0xf1f4f5, roughness: 0.9 }));
+  const shade = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.16 }));
+  shade.rotation.x = -Math.PI / 2; shade.position.y = 0.003; shade.receiveShadow = true;
+  scene.add(slab, rim, plinth, shade);
+  const gifts = new THREE.Group(); scene.add(gifts);
+
+  // star
+  const sh = new THREE.Shape();
+  for (let k = 0; k < 10; k++) {
+    const r = k % 2 ? 0.17 : 0.42, a = Math.PI / 2 + k * Math.PI / 5;
+    k ? sh.lineTo(Math.cos(a) * r, Math.sin(a) * r) : sh.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  const sg = new THREE.ExtrudeGeometry(sh, { depth: 0.1, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.03, bevelSegments: 2 }); sg.center();
+  const star = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ color: 0xf2c14e, emissive: 0xc58a12, emissiveIntensity: 0.6, metalness: 0.35, roughness: 0.3 }));
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd36b, transparent: true, opacity: 0.7, depthWrite: false }));
+  halo.scale.set(1.8, 1.8, 1); star.add(halo); scene.add(star);
+
+  // snow
+  const SN = 600, sp = new Float32Array(SN * 3), sv = new Float32Array(SN);
+  for (let i = 0; i < SN; i++) { sp[i * 3] = (rnd() - .5) * 30; sp[i * 3 + 1] = rnd() * 16; sp[i * 3 + 2] = (rnd() - .5) * 30; sv[i] = .3 + rnd() * .5; }
+  const snowGeo = new THREE.BufferGeometry(); snowGeo.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+  const snowMat = new THREE.PointsMaterial({ map: glowTex, color: 0xb8cad6, size: 0.18, transparent: true, opacity: .9, depthWrite: false });
+  scene.add(new THREE.Points(snowGeo, snowMat));
+
+  // colours
+  const hex = h => new THREE.Color(h);
+  const greens = [0x0f6b3c, 0x15803f, 0x0d5a32, 0x1d9150, 0x0b4f2b, 0x2a8a3e].map(hex);
+  const snowCol = hex(0xf7fafb), pineTop = hex(0x0c3a22), eyeRed = hex(0x8e0f1f), eyeNavy = hex(0x14235a);
+  const darkOrn = [0x8e0f1f, 0xb3132b, 0x1c2f6b, 0x5b1a5e].map(hex);   // used beside dark squares
+  const lightOrn = [0xf2c14e, 0xe6ebee, 0xffffff, 0xf6d98a].map(hex);  // used beside light squares
+  const bulbCols = [0xffd27a, 0xfff1c9, 0xffb04a, 0xffe6a6].map(hex);
+  const giftCols = [0xc8102e, 0x1c4fa0, 0xf2c14e, 0x0f6b3c, 0x7b2d8e, 0xe86a92];
+
+  // ---------- build tree from QR ----------
+  const V = { n: 0 }, O = { n: 0 }, L = { n: 0 };
+  let growT = 9, H = 6, B = 5, built = false, dirty = false;
+
+  function makeGift(size, col, rib) {
+    const g = new THREE.Group(), h = size * (0.65 + rnd() * 0.5), d = size * (0.8 + rnd() * 0.4);
+    const bm = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 }), rm = new THREE.MeshStandardMaterial({ color: rib, roughness: 0.35, metalness: 0.2 });
+    const parts = [[bm, size, h, d], [rm, size * 0.16, h + 0.01, d + 0.01], [rm, size + 0.01, h + 0.01, d * 0.16]];
+    parts.forEach(([mt, x, y, z]) => { const m = new THREE.Mesh(boxGeo, mt); m.scale.set(x, y, z); m.position.y = h / 2; m.castShadow = true; g.add(m); });
+    const tg = new THREE.TorusGeometry(size * 0.13, size * 0.045, 8, 18);
+    [-0.6, 0.6].forEach(a => { const t = new THREE.Mesh(tg, rm); t.position.y = h + size * 0.08; t.rotation.set(Math.PI / 2 - 0.5, 0, a + Math.PI / 4); t.castShadow = true; g.add(t); });
+    return g;
+  }
+
+  function build(text) {
+    text = text.trim();
+    if (!text) { fail('Type something first, like a message or a link.'); return false; }
+    let qr;
+    try { qr = qrcode(0, 'H'); qr.addData(text); qr.make(); }
+    catch (e) { fail('That is too much text for one tree. Try something shorter.'); return false; }
+    const n = qr.getModuleCount();
+    if (n > 53) { fail('That is too much text for one tree. Keep it under about 80 characters.'); return false; }
+    seed = 11;
+    const m = S / n, half = (n - 1) / 2, Hv = Math.round(n * 1.45), Rd = Math.SQRT2 * S / 2 + m * 0.3;
+    H = Hv * m;
+    const dark = (r, c) => r >= 0 && c >= 0 && r < n && c < n && qr.isDark(r, c);
+    const hts = new Int16Array(n * n);
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      const d = Math.hypot((c - half) * m, (r - half) * m);
+      let hv = 1;
+      for (let k = Hv; k >= 1; k--) {
+        const y = k / Hv, f = (y * 4) % 1;
+        if (Rd * (1 - y) * (0.6 + 0.4 * (1 - f)) >= d) { hv = k; break; }
+      }
+      hts[r * n + c] = hv;
+    }
+    const ht = (r, c) => r >= 0 && c >= 0 && r < n && c < n ? hts[r * n + c] : 0;
+    const finder = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
+    const eye = (r, c) => { const a = r < 7 ? r : r - (n - 7), b = c < 7 ? c : c - (n - 7); return a >= 2 && a <= 4 && b >= 2 && b <= 4; };
+
+    const reset = o => { o.x = []; o.y = []; o.z = []; o.d = []; o.s = []; o.c = []; };
+    reset(V); reset(O); reset(L);
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      const x = (c - half) * m, z = (r - half) * m, dd = Math.hypot(x, z) / Rd, hv = hts[r * n + c], dk = dark(r, c);
+      for (let k = 0; k < hv; k++) {
+        const top = k === hv - 1;
+        let col;
+        if (top) col = dk ? (finder(r, c) ? (eye(r, c) ? eyeNavy : eyeRed) : pineTop) : snowCol;
+        else if (!dk && k === hv - 2 && rnd() < 0.6) col = snowCol;
+        else col = C.copy(greens[(rnd() * greens.length) | 0]).multiplyScalar(0.62 + 0.38 * (k + 1) / hv).clone();
+        V.x.push(x); V.y.push((k + 0.5) * m); V.z.push(z); V.d.push(k / Hv * 1.1 + dd * 0.35);
+        V.s.push(top ? 1.04 : 0.97 + rnd() * 0.06); V.c.push(col);
+      }
+      // decorations hang on the exposed sides of each step, coloured to match the square they overhang
+      for (const [dc, dr] of dirs) {
+        const nh = ht(r + dr, c + dc), nDark = dark(r + dr, c + dc);
+        for (let k = nh; k < hv - 1; k++) {
+          const y = (k + 0.5) * m, del = k / Hv * 1.1 + dd * 0.35 + 0.25, u = rnd();
+          if (!nDark && u < 0.14) {
+            const rad = m * 0.22;
+            L.x.push(x + dc * (0.52 * m + rad * 0.3)); L.y.push(y); L.z.push(z + dr * (0.52 * m + rad * 0.3)); L.d.push(del); L.s.push(rad); L.c.push(bulbCols[(rnd() * 4) | 0]);
+          } else if (u > 0.9) {
+            const rad = m * 0.46;
+            O.x.push(x + dc * (0.5 * m + rad * 0.15)); O.y.push(y - m * 0.1); O.z.push(z + dr * (0.5 * m + rad * 0.15)); O.d.push(del); O.s.push(rad);
+            O.c.push((nDark ? darkOrn : lightOrn)[(rnd() * 4) | 0]);
+          }
+        }
+      }
+    }
+    const commit = (o, mesh, max) => {
+      o.n = Math.min(max, o.x.length);
+      ['x', 'y', 'z', 'd', 's'].forEach(k => o[k] = Float32Array.from(o[k].slice(0, o.n)));
+      for (let i = 0; i < o.n; i++) mesh.setColorAt(i, o.c[i]);
+      o.base = o.c; mesh.count = o.n; mesh.instanceColor.needsUpdate = true;
+    };
+    commit(V, boxes, MAX); commit(O, balls, OMAX); commit(L, bulbs, LMAX);
+    V.m = m;
+
+    // base: white quiet zone, a ring for presents, then the red rim
+    const Qe = S / 2 + 4.5 * m;
+    B = Qe + 1.35;
+    slab.scale.set(2 * B, 0.5, 2 * B); slab.position.y = -0.25;
+    rim.scale.set(2 * B + 0.36, 0.44, 2 * B + 0.36); rim.position.y = -0.25;
+    plinth.scale.set(2 * B + 0.6, 0.3, 2 * B + 0.6); plinth.position.y = -0.55;
+    shade.scale.set(2 * B, 2 * B, 1);
+    gifts.clear();
+    for (let side = 0; side < 4; side++) {
+      const cnt = 2 + ((rnd() * 2) | 0);
+      for (let j = 0; j < cnt; j++) {
+        const size = 0.55 + rnd() * 0.4, t = ((j + 0.5) / cnt - 0.5) * 2 * (B - 0.9) + (rnd() - 0.5) * 0.4;
+        const off = Qe + 0.2 + size * 0.6 + rnd() * (B - Qe - size * 1.3 - 0.2);
+        const g = makeGift(size, giftCols[(rnd() * giftCols.length) | 0], giftCols[(rnd() * giftCols.length) | 0]);
+        const a = side * Math.PI / 2;
+        g.position.set(Math.sin(a) * off + Math.cos(a) * t, 0, Math.cos(a) * off - Math.sin(a) * t);
+        g.rotation.y = rnd() * Math.PI;
+        g.userData.d = 1.4 + rnd() * 0.6;
+        gifts.add(g);
+      }
+    }
+    star.scale.setScalar(1);
+    growT = reduce ? 9 : 0; built = true; dirty = true;
+    status.className = '';
+    status.textContent = `Version ${(n - 17) / 4} code · ${n}×${n} columns · ${V.n.toLocaleString()} blocks, ${O.n} ornaments, ${L.n} lights. Look from above, then scan the screen with your phone camera.`;
+    return true;
+  }
+  function fail(msg) { status.textContent = msg; status.className = 'err'; }
+
+  // ---------- camera control ----------
+  const SIDE = 16 * Math.PI / 180, TOP = Math.PI / 2;
+  let az = 0.6, el = SIDE, elTarget = SIDE, drag = null, azVel = 0;
+  function syncView() { viewBtn.textContent = elTarget > 1 ? 'Look from the side' : 'Look from above'; }
+  viewBtn.addEventListener('click', () => { elTarget = elTarget > 1 ? SIDE : TOP; syncView(); });
+  const grow = () => { if (build(input.value)) { elTarget = SIDE; syncView(); } };
+  $('f').addEventListener('submit', e => { e.preventDefault(); grow(); });
+  $('chips').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    input.value = presets[+b.dataset.i][1]; grow();
+  });
+  canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; });
+  canvas.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag = { x: e.clientX, y: e.clientY };
+    az -= dx * 0.008; azVel = -dx * 0.3;
+    el = Math.max(4 * Math.PI / 180, Math.min(TOP, el + dy * 0.006)); elTarget = el; syncView();
+  });
+  const end = () => { drag = null; canvas.style.cursor = 'grab'; };
+  canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
+
+  // layout: keep the scene centred between header and panel
+  let frac = 1, aspV = 1;
+  function resize() {
+    const W = innerWidth, Hh = innerHeight;
+    const T = hd.offsetHeight + 8, P = panel.offsetHeight + 28;
+    const F = Hh + Math.abs(P - T), o = P > T ? P - T : 0;
+    renderer.setSize(W, Hh, false);
+    aspV = W / F; camera.aspect = aspV;
+    camera.setViewOffset(W, F, 0, o, W, Hh);
+    frac = Math.max(0.25, (Hh - P - T) / F);
+  }
+  const ro = new ResizeObserver(resize); ro.observe(panel); ro.observe(hd);
+  addEventListener('resize', resize); resize();
+
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const pop = l => l <= 0 ? 0 : 1 + 2.2 * Math.pow(l - 1, 3) + 1.2 * Math.pow(l - 1, 2);
+  const M = new THREE.Matrix4(), Pv = new THREE.Vector3(), Q = new THREE.Quaternion(), Sv = new THREE.Vector3();
+  function place(o, mesh, uniform) {
+    for (let i = 0; i < o.n; i++) {
+      const g = Math.max(1e-4, pop(Math.min(1, Math.max(0, (growT - o.d[i]) / 0.35))));
+      Pv.set(o.x[i], o.y[i], o.z[i]);
+      if (uniform) Sv.setScalar(o.s[i] * g); else Sv.set(V.m * o.s[i] * g, V.m * g, V.m * o.s[i] * g);
+      M.compose(Pv, Q, Sv); mesh.setMatrixAt(i, M);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+  let last = performance.now(), time = 0;
+
+  build(input.value);
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
+
+    // place every block, ornament and light: animated while growing, and at least once after each build
+    // (with reduced motion there is no growing, so the single placement is what makes the tree appear)
+    if (built && (growT < 3.2 || dirty)) {
+      if (growT < 3.2) growT += dt;
+      dirty = false;
+      place(V, boxes, false); place(O, balls, true); place(L, bulbs, true);
+      gifts.children.forEach(g => g.scale.setScalar(Math.max(1e-4, pop(Math.min(1, Math.max(0, (growT - g.userData.d) / 0.4))))));
+    }
+    if (!reduce && L.n) {
+      for (let i = 0; i < L.n; i++) bulbs.setColorAt(i, C.copy(L.base[i]).multiplyScalar(0.6 + 0.4 * (0.5 + 0.5 * Math.sin(time * 3 + i * 2.39))));
+      bulbs.instanceColor.needsUpdate = true;
+    }
+
+    // camera: orbit plus a dolly zoom that flattens into a near-orthographic top view
+    if (!drag) {
+      el += (elTarget - el) * Math.min(1, dt * 3);
+      const top = sstep(50 * Math.PI / 180, 85 * Math.PI / 180, el);
+      az += (dt * (reduce ? 0 : 0.22) + azVel * dt) * (1 - top);
+      azVel *= Math.exp(-dt * 3);
+      if (top > 0.2) { const q = Math.PI / 2, a = Math.round(az / q) * q; az += (a - az) * Math.min(1, dt * 3 * top); }
+    }
+    const t = sstep(50 * Math.PI / 180, 88 * Math.PI / 180, el);
+    camera.fov = Math.exp(lerp(Math.log(30), Math.log(1.2), t));
+    const tn = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const needH = lerp(H * 1.15 + 2.2, 2 * B + 0.9, t), needW = lerp(2 * B * 1.3, 2 * B + 0.9, t);
+    const dist = Math.max(needH / 2 / (tn * frac), needW / 2 / (tn * aspV)) * 1.04;
+    const ty = lerp(H * 0.42, H * 0.5, t);
+    camera.position.set(Math.sin(az) * Math.cos(el) * dist, ty + Math.sin(el) * dist, Math.cos(az) * Math.cos(el) * dist);
+    camera.up.set(-Math.sin(az) * Math.sin(el), Math.cos(el), -Math.cos(az) * Math.sin(el));
+    camera.lookAt(0, ty, 0);
+    camera.near = Math.max(0.05, dist - 40); camera.far = dist + 60;
+    camera.updateProjectionMatrix();
+
+    // star, snow and shadows step aside in the top view so nothing muddies the code
+    const fade = 1 - sstep(0.15, 0.6, t);
+    star.visible = fade > 0.01;
+    star.position.set(0, H + 0.32, 0);
+    star.scale.setScalar(Math.max(0.01, fade));
+    star.rotation.y = Math.sin(time * 0.9) * 0.6;
+    halo.material.opacity = (0.5 + 0.2 * Math.sin(time * 2)) * fade;
+    snowMat.opacity = 0.9 * fade;
+    shade.material.opacity = 0.16 * fade;
+    for (let i = 0; i < SN; i++) {
+      const j = i * 3 + 1; sp[j] -= dt * sv[i] * (reduce ? 0 : 1); sp[j - 1] += Math.sin(time + i) * dt * 0.1;
+      if (sp[j] < 0) sp[j] = 16;
+    }
+    snowGeo.attributes.position.needsUpdate = true;
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+}
+</script>
+</body>
+</html>
